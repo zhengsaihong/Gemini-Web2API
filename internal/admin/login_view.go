@@ -58,14 +58,27 @@ func (h *handler) browserLogin(c *gin.Context) {
 	proxy := strings.TrimSpace(input.Proxy)
 	view := camoufoxnative.NewLiveView()
 	view.Serve(ctx, connection, func(ctx context.Context) error {
-		egress, err := h.Accounts.BrowserLoginProxy(proxy)
+		var egress string
+		var save func(context.Context, []auth.StateCookie) error
+		var err error
+		if id := c.Param("id"); id != "" {
+			egress, save, err = h.Accounts.BrowserRelogin(id)
+		} else {
+			egress, err = h.Accounts.BrowserLoginProxy(proxy)
+			save = func(ctx context.Context, cookies []auth.StateCookie) error {
+				return h.Accounts.ImportBrowserLogin(ctx, cookies, proxy, egress)
+			}
+		}
 		if err != nil {
 			return err
 		}
 		loginCtx, stop := context.WithTimeout(ctx, 10*time.Minute)
 		defer stop()
 		err = view.Login(loginCtx, egress, func(ctx context.Context, cookies []auth.StateCookie) error {
-			return h.Accounts.ImportBrowserLogin(ctx, cookies, proxy, egress)
+			if err := save(ctx, cookies); err != nil {
+				return errors.New(logging.SanitizeError(err.Error()))
+			}
+			return nil
 		})
 		if errors.Is(loginCtx.Err(), context.DeadlineExceeded) {
 			return errors.New("浏览器登录已超时")

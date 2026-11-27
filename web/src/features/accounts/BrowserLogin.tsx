@@ -86,13 +86,15 @@ export function BrowserLogin() {
   )
 }
 
-function LoginViewer({
+export function LoginViewer({
   proxy,
+  accountID,
   visible,
   onHide,
   onClose,
 }: {
-  proxy: string
+  proxy?: string
+  accountID?: string
   visible: boolean
   onHide: () => void
   onClose: () => void
@@ -123,7 +125,10 @@ function LoginViewer({
   }, [visible])
 
   useEffect(() => {
-    const address = new URL(appURL('/api/accounts/import/browser-login'), window.location.href)
+    const path = accountID
+      ? `/api/accounts/${encodeURIComponent(accountID)}/browser-login`
+      : '/api/accounts/import/browser-login'
+    const address = new URL(appURL(path), window.location.href)
     address.protocol = address.protocol === 'https:' ? 'wss:' : 'ws:'
     let connection: WebSocket | undefined
     let active = true
@@ -189,7 +194,7 @@ function LoginViewer({
           case 'done':
             ended = true
             void client.invalidateQueries({ queryKey: accountsKey })
-            toast({ tone: 'success', title: 'Gemini 账号已导入' })
+            toast({ tone: 'success', title: accountID ? '账号登录态已更新' : 'Gemini 账号已导入' })
             finish.current()
             break
         }
@@ -206,7 +211,7 @@ function LoginViewer({
       window.clearTimeout(timer)
       connection?.close()
     }
-  }, [client, proxy])
+  }, [accountID, client, proxy])
 
   function send(message: Record<string, unknown>) {
     if (socket.current?.readyState === WebSocket.OPEN) {

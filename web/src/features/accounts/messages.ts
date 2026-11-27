@@ -148,6 +148,8 @@ export const accountsMessages = defineMessages({
     notFound: '账号不存在',
     back: '返回全部账号',
     verify: '重新连接',
+    relogin: '重新登录',
+    resumeLogin: '继续登录',
     verifyHint: '停止该账号后重新初始化：重新读取 Cookie、确认登录状态并刷新模型目录',
     verified: '已重新连接',
     refreshUsage: '刷新用量',
@@ -236,6 +238,8 @@ export const accountsMessages = defineMessages({
     notFound: '帳號不存在',
     back: '返回全部帳號',
     verify: '重新連線',
+    relogin: '重新登入',
+    resumeLogin: '繼續登入',
     verifyHint: '停止此帳號後重新初始化：重新讀取 Cookie、確認登入狀態並重新整理模型目錄',
     verified: '已重新連線',
     refreshUsage: '重新整理用量',
@@ -324,6 +328,8 @@ export const accountsMessages = defineMessages({
     notFound: 'Account not found',
     back: 'Back to all accounts',
     verify: 'Reconnect',
+    relogin: 'Sign in again',
+    resumeLogin: 'Resume sign-in',
     verifyHint:
       'Stops the account and initializes it again: reloads cookies, confirms sign-in and refreshes the model list',
     verified: 'Reconnected',
@@ -415,6 +421,8 @@ export const accountsMessages = defineMessages({
     notFound: 'アカウントが見つかりません',
     back: 'すべてのアカウントに戻る',
     verify: '再接続',
+    relogin: '再ログイン',
+    resumeLogin: 'ログインを続ける',
     verifyHint:
       'アカウントを停止してから再初期化します。Cookie を読み直し、ログイン状態を確認して、モデル一覧を更新します',
     verified: '再接続しました',
@@ -506,6 +514,8 @@ export const accountsMessages = defineMessages({
     notFound: '계정을 찾을 수 없습니다',
     back: '전체 계정으로 돌아가기',
     verify: '다시 연결',
+    relogin: '다시 로그인',
+    resumeLogin: '로그인 계속',
     verifyHint:
       '계정을 중지한 뒤 다시 초기화합니다. 쿠키를 다시 읽고 로그인 상태를 확인한 다음 모델 목록을 새로 고칩니다',
     verified: '다시 연결했습니다',
@@ -597,6 +607,8 @@ export const accountsMessages = defineMessages({
     notFound: 'Compte introuvable',
     back: 'Retour à tous les comptes',
     verify: 'Reconnecter',
+    relogin: 'Se reconnecter au compte',
+    resumeLogin: 'Reprendre la connexion',
     verifyHint:
       'Arrête le compte puis le réinitialise : relit les cookies, vérifie la connexion et actualise la liste des modèles',
     verified: 'Reconnecté',
@@ -688,6 +700,8 @@ export const accountsMessages = defineMessages({
     notFound: 'Konto nicht gefunden',
     back: 'Zurück zu allen Konten',
     verify: 'Neu verbinden',
+    relogin: 'Erneut anmelden',
+    resumeLogin: 'Anmeldung fortsetzen',
     verifyHint:
       'Stoppt das Konto und initialisiert es neu: liest die Cookies neu ein, prüft die Anmeldung und aktualisiert die Modellliste',
     verified: 'Neu verbunden',

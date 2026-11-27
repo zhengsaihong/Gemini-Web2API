@@ -3,6 +3,7 @@ package auth
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -84,6 +85,8 @@ type File struct {
 	path  string
 	state StorageState
 	mu    sync.Mutex
+	// sessionVersion 使重新登录前发出的请求无法覆盖新会话。
+	sessionVersion uint64
 }
 
 // LoadFiles 加载全部认证状态文件
@@ -240,7 +243,15 @@ func (f *File) Account() LoadedAccount {
 		AuthUser: f.state.Metadata.AuthUser,
 		Chrome:   f.state.Metadata.Chrome,
 	}
-	source.Save = f.SaveCookies
+	version := f.sessionVersion
+	source.Save = func(cookies []gemini.Cookie) error {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if version != f.sessionVersion {
+			return nil
+		}
+		return f.saveCookiesLocked(cookies)
+	}
 	return LoadedAccount{
 		ID: source.ID, ProxyURL: proxyURL, Source: source,
 		OAuth: f.state.Metadata.OAuth, BoundSession: f.state.Metadata.BoundSession,
@@ -306,8 +317,32 @@ func (f *File) SetPairingRenewal(digest string) error {
 func (f *File) SaveCookies(cookies []gemini.Cookie) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	return f.saveCookiesLocked(cookies)
+}
+
+func (f *File) saveCookiesLocked(cookies []gemini.Cookie) error {
 	f.state.Cookies = StateCookies(cookies)
 	return f.writeLocked()
+}
+
+// ReplaceBrowserSession 更新隔离浏览器登录得到的会话，并保留账号配置。
+func (f *File) ReplaceBrowserSession(cookies []StateCookie) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.state.Metadata.OAuth != nil {
+		return errors.New("此账号使用 Chrome 续签，请通过原 Chrome 个人资料重新登录")
+	}
+	previous := f.state
+	f.state.Cookies = cookies
+	f.state.Origins = []json.RawMessage{}
+	f.state.Metadata.AuthUser = 0
+	f.state.Metadata.BoundSession = nil
+	if err := f.writeLocked(); err != nil {
+		f.state = previous
+		return err
+	}
+	f.sessionVersion++
+	return nil
 }
 
 func (f *File) writeLocked() error {

@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Globe,
+  LogIn,
   Power,
   PowerOff,
   ShieldCheck,
@@ -27,6 +28,7 @@ import { Tooltip } from '@/components/ui/tooltip'
 import { AbuseBadge } from '@/features/accounts/AbuseBadge'
 import { AccountTasks } from '@/features/accounts/AccountTasks'
 import { runBatch } from '@/features/accounts/batch'
+import { LoginViewer } from '@/features/accounts/BrowserLogin'
 import {
   accountQueryParams,
   accountStates,
@@ -122,6 +124,8 @@ export function AccountsPage() {
   const query = parseAccountQuery(params)
   const [selection, setSelection] = useState<ReadonlySet<string>>(new Set())
   const [proxyOpen, setProxyOpen] = useState(false)
+  const [loginAccount, setLoginAccount] = useState<string | null>(null)
+  const [loginVisible, setLoginVisible] = useState(false)
   const batch = useMutation({
     mutationFn: ({ action, accounts: targets, proxy = '' }: BatchRequest) => {
       const proxies = new Map(targets.map((item) => [item.account_id, item.fixed_proxy ?? '']))
@@ -204,6 +208,19 @@ export function AccountsPage() {
   const sortProps = { sort: query.sort, desc: query.desc, onSort: sortBy }
   return (
     <>
+      {loginAccount && (
+        <LoginViewer
+          accountID={loginAccount}
+          visible={loginVisible}
+          onHide={() => {
+            setLoginVisible(false)
+          }}
+          onClose={() => {
+            setLoginVisible(false)
+            setLoginAccount(null)
+          }}
+        />
+      )}
       <PageHeader
         title={m.title}
         description={m.description}
@@ -468,7 +485,16 @@ export function AccountsPage() {
                         </Tooltip>
                       </Td>
                       <Td className="sticky right-0 bg-surface bg-[linear-gradient(var(--row),var(--row))] text-right whitespace-nowrap shadow-[-6px_0_6px_-6px_rgb(0_0_0/0.25)]">
-                        <RowActions account={account} onDelete={deleteAccounts} />
+                        <RowActions
+                          account={account}
+                          onDelete={deleteAccounts}
+                          reloginActive={loginAccount === account.account_id}
+                          reloginBusy={loginAccount !== null}
+                          onRelogin={() => {
+                            setLoginAccount(account.account_id)
+                            setLoginVisible(true)
+                          }}
+                        />
                       </Td>
                     </tr>
                   )
@@ -530,9 +556,15 @@ export function AccountsPage() {
 function RowActions({
   account,
   onDelete,
+  reloginActive,
+  reloginBusy,
+  onRelogin,
 }: {
   account: Account
   onDelete: (accounts: Account[]) => void
+  reloginActive: boolean
+  reloginBusy: boolean
+  onRelogin: () => void
 }) {
   const m = useMessages(accountsMessages)
   const client = useQueryClient()
@@ -583,6 +615,21 @@ function RowActions({
           </Button>
         </span>
       </Tooltip>
+      {account.source === 'cookie' && (
+        <Tooltip label={reloginActive ? m.resumeLogin : m.relogin}>
+          <span className="inline-flex">
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label={reloginActive ? m.resumeLogin : m.relogin}
+              disabled={reloginBusy && !reloginActive}
+              onClick={onRelogin}
+            >
+              <LogIn size={16} aria-hidden />
+            </Button>
+          </span>
+        </Tooltip>
+      )}
       <Tooltip label={m.delete}>
         <Button
           size="icon"

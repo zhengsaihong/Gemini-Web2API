@@ -71,6 +71,14 @@ type pendingImport struct {
 	requestProxy string
 }
 
+// VerifyBrowserSession 用账号原有请求设置验证隔离浏览器会话和登录邮箱。
+func VerifyBrowserSession(ctx context.Context, cookies []auth.StateCookie, metadata auth.Metadata, proxy, email string) ([]auth.StateCookie, error) {
+	item := pendingImport{state: auth.StorageState{Cookies: cookies, Metadata: metadata}, requestProxy: proxy}
+	item.state.Metadata.AuthUser = 0
+	_, err := validateImport(ctx, &item, email)
+	return item.state.Cookies, err
+}
+
 // CookieImportOptions 保存 Cookie 导入参数，Cookies 为 Cookie Header、浏览器导出的 JSON 或 Netscape cookies.txt
 type CookieImportOptions struct {
 	Cookies string
@@ -326,30 +334,11 @@ func (c *Chrome) importAccount(ctx context.Context, account Account, options Imp
 func validateAndWriteImports(ctx context.Context, pending []pendingImport) ([]string, int, error) {
 	models := make(map[string]struct{})
 	for index := range pending {
-		item := &pending[index]
-		source := gemini.AccountSource{
-			ID: item.state.Metadata.ID, Cookies: auth.GeminiCookies(item.state.Cookies),
-			Language: item.state.Metadata.Language, AuthUser: item.state.Metadata.AuthUser, Chrome: item.state.Metadata.Chrome,
-			Save: func(cookies []gemini.Cookie) error {
-				item.state.Cookies = auth.StateCookies(cookies)
-				return nil
-			},
-		}
-		client, err := gemini.NewClient(source, item.requestProxy, false)
+		verified, err := validateImport(ctx, &pending[index], "")
 		if err != nil {
-			return nil, 0, fmt.Errorf("验证账号 %s: %w", item.state.Metadata.ID, err)
+			return nil, 0, err
 		}
-		accountContext, cancel := context.WithTimeout(ctx, 30*time.Second)
-		err = client.Init(accountContext)
-		if err == nil {
-			_, err = client.FetchUsage(accountContext)
-		}
-		cancel()
-		client.CloseIdleConnections()
-		if err != nil {
-			return nil, 0, fmt.Errorf("验证账号 %s: %w", item.state.Metadata.ID, withImportProxyHint(item.requestProxy, err))
-		}
-		for _, model := range client.Models() {
+		for _, model := range verified {
 			models[model.ID] = struct{}{}
 		}
 	}
@@ -365,6 +354,42 @@ func validateAndWriteImports(ctx context.Context, pending []pendingImport) ([]st
 		paths[index] = file.Path()
 	}
 	return paths, len(models), nil
+}
+
+func validateImport(ctx context.Context, item *pendingImport, expectedEmail string) ([]gemini.Model, error) {
+	source := gemini.AccountSource{
+		ID: item.state.Metadata.ID, Cookies: auth.GeminiCookies(item.state.Cookies),
+		Language: item.state.Metadata.Language, AuthUser: item.state.Metadata.AuthUser, Chrome: item.state.Metadata.Chrome,
+		Save: func(cookies []gemini.Cookie) error {
+			item.state.Cookies = auth.StateCookies(cookies)
+			return nil
+		},
+	}
+	client, err := gemini.NewClient(source, item.requestProxy, false)
+	if err != nil {
+		return nil, fmt.Errorf("验证账号 %s: %w", source.ID, err)
+	}
+	defer client.CloseIdleConnections()
+	accountContext, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err = client.Init(accountContext); err != nil {
+		return nil, fmt.Errorf("验证账号 %s: %w", source.ID, withImportProxyHint(item.requestProxy, err))
+	}
+	if expectedEmail != "" && loginEmail(client.Email()) != loginEmail(expectedEmail) {
+		return nil, errors.New("登录邮箱与原账号不一致，请在窗口中登录原账号")
+	}
+	if _, err = client.FetchUsage(accountContext); err != nil {
+		return nil, fmt.Errorf("验证账号 %s: %w", source.ID, withImportProxyHint(item.requestProxy, err))
+	}
+	return client.Models(), nil
+}
+
+func loginEmail(value string) string {
+	email := strings.ToLower(strings.TrimSpace(value))
+	if local, ok := strings.CutSuffix(email, "@gmail.com"); ok {
+		return strings.ReplaceAll(local, ".", "") + "@gmail.com"
+	}
+	return email
 }
 
 // AccountID 返回邮箱对应的账号 ID

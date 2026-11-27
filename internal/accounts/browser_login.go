@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/Mag1cFall/Gemini-Web2API/internal/auth"
 	"github.com/Mag1cFall/Gemini-Web2API/internal/chromeauth"
@@ -22,6 +23,56 @@ func (m *Manager) BrowserLoginProxy(proxy string) (string, error) {
 		return "", err
 	}
 	return cmp.Or(fixed, m.importProxy()), nil
+}
+
+// BrowserRelogin 用账号当前出口准备原位更新认证状态。
+func (m *Manager) BrowserRelogin(id string) (string, func(context.Context, []auth.StateCookie) error, error) {
+	unlock := m.operate(id)
+	defer unlock()
+	m.mu.Lock()
+	entry := m.accounts[id]
+	m.mu.Unlock()
+	if entry == nil {
+		return "", nil, errors.New("账号已不存在")
+	}
+	metadata := entry.account.File.Metadata()
+	if metadata.OAuth != nil {
+		return "", nil, errors.New("此账号使用 Chrome 续签，请通过原 Chrome 个人资料重新登录")
+	}
+	email := ""
+	if client := m.pool.Client(id); client != nil {
+		email = strings.TrimSpace(client.Email())
+	}
+	if email == "" {
+		// Gmail 用户名只含字母、数字和点，导入时账号 ID 中的连字符对应点。
+		local, ok := strings.CutSuffix(id, "-gmail-com")
+		if local == "" || !ok {
+			return "", nil, errors.New("原账号缺少可核对的邮箱，请从导入账号页登录")
+		}
+		email = strings.ReplaceAll(local, "-", ".") + "@gmail.com"
+	}
+	egress := entry.account.ProxyURL
+	return egress, func(ctx context.Context, cookies []auth.StateCookie) error {
+		verified, err := chromeauth.VerifyBrowserSession(ctx, cookies, metadata, egress, email)
+		if err != nil {
+			return err
+		}
+		defer m.operate(id)()
+		m.mu.Lock()
+		current := m.accounts[id]
+		m.mu.Unlock()
+		if current != entry || current.account.ProxyURL != egress {
+			return errors.New("账号配置已变更，请重开登录窗口")
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		file := entry.account.File
+		if err := file.ReplaceBrowserSession(verified); err != nil {
+			return err
+		}
+		return m.activateImportedAccount(file.Account(), entry)
+	}, nil
 }
 
 // ImportBrowserLogin 识别隔离窗口中登录的账号，并用原有导入流程验证及保存。
