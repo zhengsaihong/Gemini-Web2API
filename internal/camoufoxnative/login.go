@@ -64,20 +64,6 @@ func (view *LiveView) Login(ctx context.Context, proxy string, save func(context
 	if root == "" {
 		return errors.New("浏览器初始页面无效")
 	}
-	userAgent, err := client.evaluateString(ctx, root, "navigator.userAgent")
-	if err != nil {
-		return fmt.Errorf("读取登录浏览器标识: %w", err)
-	}
-	// Google 对 Camoufox 产品标识返回简版登录页，使用同版本 Gecko 的 Firefox 标识。
-	if prefix, _, ok := strings.Cut(userAgent, " Camoufox/"); ok {
-		major, _, _ := strings.Cut(camoufoxRelease, ".")
-		if _, err := client.command(ctx, "emulation.setUserAgentOverride", map[string]any{
-			"contexts":  []string{root},
-			"userAgent": prefix + " Firefox/" + major + ".0",
-		}); err != nil {
-			return fmt.Errorf("设置登录浏览器标识: %w", err)
-		}
-	}
 	stop, err := view.attach(ctx, client, root)
 	if err != nil {
 		return err

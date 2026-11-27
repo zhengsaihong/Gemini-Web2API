@@ -3,6 +3,7 @@ package camoufoxnative
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -38,7 +39,24 @@ type browserProcess struct {
 
 // launchBrowser 启动 Camoufox 并返回原生 WebDriver BiDi 端点
 func launchBrowser(ctx context.Context, executable, proxy string) (*browserProcess, string, error) {
-	environment := os.Environ()
+	// 让 HTTP 请求和页面中的浏览器标识使用同一套 Windows Firefox 配置。
+	major, _, _ := strings.Cut(camoufoxRelease, ".")
+	const platform = "Windows NT 10.0; Win64; x64"
+	userAgent := fmt.Sprintf("Mozilla/5.0 (%s; rv:%s.0) Gecko/20100101 Firefox/%s.0", platform, major, major)
+	config, err := json.Marshal(map[string]string{
+		"headers.User-Agent":   userAgent,
+		"navigator.userAgent":  userAgent,
+		"navigator.appVersion": "5.0 (Windows)",
+		"navigator.oscpu":      platform,
+		"navigator.platform":   "Win32",
+	})
+	if err != nil {
+		return nil, "", fmt.Errorf("编码 Camoufox 浏览器配置: %w", err)
+	}
+	environment := slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		return strings.HasPrefix(entry, "CAMOU_CONFIG_")
+	})
+	environment = append(environment, "CAMOU_CONFIG_1="+string(config))
 	profile, profileLock, err := createProfile()
 	if err != nil {
 		return nil, "", err
