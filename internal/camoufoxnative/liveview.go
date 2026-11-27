@@ -54,7 +54,7 @@ type LiveView struct {
 	mu        sync.Mutex
 	status    string
 	message   string
-	confirm   chan struct{}
+	retry     chan struct{}
 	frame     *liveFrame
 	frameSeq  int
 	dialog    *liveDialog
@@ -118,7 +118,7 @@ type liveBatch struct {
 
 // NewLiveView 创建尚未连接登录浏览器与登录窗口的 LiveView
 func NewLiveView() *LiveView {
-	return &LiveView{inputReady: make(chan struct{}, 1), capture: make(chan struct{}, 1), confirm: make(chan struct{}, 1)}
+	return &LiveView{inputReady: make(chan struct{}, 1), capture: make(chan struct{}, 1), retry: make(chan struct{}, 1)}
 }
 
 // signal 非阻塞地唤醒等待者
@@ -188,12 +188,12 @@ func (view *LiveView) receive(connection *websocket.Conn) error {
 		if err := connection.ReadJSON(&input); err != nil {
 			return err
 		}
-		if input.Type == "confirm" {
+		if input.Type == "retry" {
 			view.mu.Lock()
-			if view.status == liveViewWaiting && view.frame != nil {
+			if view.status == liveViewWaiting && view.message != "" {
 				view.status, view.message = liveViewSaving, ""
 				view.notify()
-				signal(view.confirm)
+				signal(view.retry)
 			}
 			view.mu.Unlock()
 			continue

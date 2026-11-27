@@ -1,14 +1,14 @@
 import { useQueryClient } from '@tanstack/react-query'
+import { LockKeyhole } from 'lucide-react'
 import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { Dialog, DialogContent, DialogTrigger } from '@/components/ui/dialog'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Section } from '@/components/ui/page'
 import { toast } from '@/components/ui/toast'
-import { importMessages, taskMessages } from '@/features/accounts/messages'
+import { importMessages } from '@/features/accounts/messages'
 import { ProxySelect } from '@/features/accounts/ProxySelect'
 import { accountsKey } from '@/features/accounts/queries'
 import { appURL } from '@/lib/api'
@@ -17,6 +17,7 @@ import { useMessages } from '@/lib/i18n'
 interface Frame {
   context: string
   host: string | null
+  secure: boolean
   height: number
   width: number
 }
@@ -37,18 +38,24 @@ type Message =
 // BrowserLogin opens an isolated browser in the account import page.
 export function BrowserLogin() {
   const m = useMessages(importMessages)
-  const task = useMessages(taskMessages)
-  const [open, setOpen] = useState(false)
+  const [loginProxy, setLoginProxy] = useState<string | null>(null)
+  const [visible, setVisible] = useState(false)
   const [proxy, setProxy] = useState('')
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <>
       <Section
         title="浏览器登录"
-        description="在内嵌窗口登录 Google 并导入 Gemini 账号。"
+        description="在内置浏览器完成 Google 登录，返回 Gemini 后自动导入账号。"
         actions={
-          <DialogTrigger asChild>
-            <Button variant="primary">打开内置浏览器</Button>
-          </DialogTrigger>
+          <Button
+            variant="primary"
+            onClick={() => {
+              setLoginProxy(loginProxy ?? proxy)
+              setVisible(true)
+            }}
+          >
+            {loginProxy === null ? '打开内置浏览器' : '继续登录'}
+          </Button>
         }
       >
         <div className="w-full max-w-[32rem]">
@@ -62,33 +69,58 @@ export function BrowserLogin() {
           </Field>
         </div>
       </Section>
-      {open && (
-        <DialogContent title="浏览器登录" closeLabel={task.close} viewport>
-          <LoginViewer
-            proxy={proxy}
-            onDone={() => {
-              setOpen(false)
-            }}
-          />
-        </DialogContent>
+      {loginProxy !== null && (
+        <LoginViewer
+          proxy={loginProxy}
+          visible={visible}
+          onHide={() => {
+            setVisible(false)
+          }}
+          onClose={() => {
+            setLoginProxy(null)
+            setVisible(false)
+          }}
+        />
       )}
-    </Dialog>
+    </>
   )
 }
 
-function LoginViewer({ proxy, onDone }: { proxy: string; onDone: () => void }) {
+function LoginViewer({
+  proxy,
+  visible,
+  onHide,
+  onClose,
+}: {
+  proxy: string
+  visible: boolean
+  onHide: () => void
+  onClose: () => void
+}) {
   const client = useQueryClient()
-  const finish = useRef(onDone)
+  const finish = useRef(onClose)
   const [status, setStatus] = useState<'starting' | 'waiting' | 'saving' | 'closed'>('starting')
   const [error, setError] = useState('')
   const [frame, setFrame] = useState<Frame | null>(null)
   const [pageDialog, setPageDialog] = useState<PageDialog | null>(null)
   const [dialogText, setDialogText] = useState('')
+  const windowDialog = useRef<HTMLDialogElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const sink = useRef<HTMLTextAreaElement>(null)
   const socket = useRef<WebSocket>(null)
   const displayed = useRef<Frame>(null)
   const pressed = useRef(new Map<string, string>())
+
+  useEffect(() => {
+    const element = windowDialog.current
+    if (!element) return
+    if (visible && !element.open) {
+      element.showModal()
+      if (displayed.current) sink.current?.focus({ preventScroll: true })
+    } else if (!visible && element.open) {
+      element.close()
+    }
+  }, [visible])
 
   useEffect(() => {
     const address = new URL(appURL('/api/accounts/import/browser-login'), window.location.href)
@@ -130,14 +162,17 @@ function LoginViewer({ proxy, onDone }: { proxy: string; onDone: () => void }) {
         }
         const message = JSON.parse(event.data) as Message
         switch (message.type) {
-          case 'frame':
+          case 'frame': {
+            const page = new URL(message.url, address)
             meta = {
               context: message.context,
-              host: new URL(message.url, address).hostname || null,
+              host: page.hostname || null,
+              secure: page.protocol === 'https:',
               height: message.height,
               width: message.width,
             }
             break
+          }
           case 'status':
             setStatus(message.status)
             setError(message.message)
@@ -266,12 +301,45 @@ function LoginViewer({ proxy, onDone }: { proxy: string; onDone: () => void }) {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3">
-      <p role="status" className="text-sm text-foreground-muted">
-        {status === 'starting' && '正在启动浏览器，首次使用时会准备 Camoufox。'}
-        {status === 'waiting' && (frame?.host ?? '正在加载 Gemini')}
-        {status === 'saving' && '正在验证并导入账号…'}
-      </p>
+    <dialog
+      ref={windowDialog}
+      aria-label="浏览器登录"
+      className="fixed inset-0 m-0 h-dvh max-h-none w-dvw max-w-none flex-col bg-surface text-foreground open:flex"
+      onCancel={(event) => {
+        event.preventDefault()
+        onHide()
+      }}
+    >
+      <header className="flex min-h-12 shrink-0 items-center gap-2 border-b border-control-edge px-3">
+        <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-full border border-control-edge px-3 text-sm">
+          {frame?.secure && <LockKeyhole size={14} className="shrink-0" aria-hidden />}
+          <span className="truncate">{frame?.host ?? 'Gemini'}</span>
+        </div>
+        <span role="status" className="shrink-0 text-xs text-foreground-muted">
+          {status === 'starting' && '正在打开登录页'}
+          {status === 'waiting' && (error ? '导入失败' : '等待登录')}
+          {status === 'saving' && '正在验证并导入'}
+          {status === 'closed' && '窗口已断开'}
+        </span>
+        {status === 'waiting' && error && !pageDialog && (
+          <Button
+            size="sm"
+            onClick={() => {
+              send({ type: 'retry' })
+            }}
+          >
+            重试导入
+          </Button>
+        )}
+        {status !== 'closed' && (
+          <Button size="sm" variant="ghost" onClick={onHide}>
+            隐藏
+          </Button>
+        )}
+        <Button size="sm" onClick={onClose}>
+          {status === 'closed' ? '关闭' : '取消'}
+        </Button>
+      </header>
       {error && (
         <Callout tone="error" role="alert">
           {error}
@@ -314,18 +382,18 @@ function LoginViewer({ proxy, onDone }: { proxy: string; onDone: () => void }) {
         className={
           pageDialog
             ? 'hidden'
-            : '[container-type:size] relative grid min-h-0 flex-1 place-items-center overflow-hidden'
+            : '[container-type:size] relative grid min-h-0 flex-1 place-items-center overflow-hidden bg-[#0e131a] p-2'
         }
       >
         <canvas
           ref={canvas}
           aria-label="登录浏览器画面"
-          className={frame ? 'block touch-none' : 'invisible'}
+          className={frame ? 'block touch-none outline-1 outline-white/20' : 'invisible'}
           style={
             frame
               ? {
                   aspectRatio: `${String(frame.width)} / ${String(frame.height)}`,
-                  width: `min(100cqw, calc(100cqh * ${String(frame.width / frame.height)}))`,
+                  width: `min(${String(frame.width)}px, 100cqw, calc(100cqh * ${String(frame.width / frame.height)}))`,
                 }
               : undefined
           }
@@ -349,6 +417,7 @@ function LoginViewer({ proxy, onDone }: { proxy: string; onDone: () => void }) {
           ref={sink}
           className="absolute top-0 left-0 size-px resize-none opacity-0"
           aria-label="浏览器键盘输入"
+          tabIndex={-1}
           autoComplete="off"
           autoCapitalize="off"
           spellCheck={false}
@@ -371,15 +440,6 @@ function LoginViewer({ proxy, onDone }: { proxy: string; onDone: () => void }) {
           }}
         />
       </div>
-      <Button
-        className="shrink-0 self-end"
-        disabled={!frame || Boolean(pageDialog) || status !== 'waiting'}
-        onClick={() => {
-          send({ type: 'confirm' })
-        }}
-      >
-        完成登录并导入
-      </Button>
-    </div>
+    </dialog>
   )
 }

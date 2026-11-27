@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,8 +14,22 @@ import (
 )
 
 const geminiOrigin = "https://gemini.google.com"
+const googleAccountsOrigin = "https://accounts.google.com"
 
-// Login 打开 Gemini，等待管理员确认后将当前会话交给账号导入流程。
+// geminiSignInLink 从 Gemini 首页读取官网生成的登录地址，保留它指定的返回路径。
+const geminiSignInLink = `(() => {
+  if (location.origin === 'https://accounts.google.com') return location.origin;
+  if (location.origin !== 'https://gemini.google.com') return '';
+  const link = Array.from(document.links).find(anchor => {
+    const url = new URL(anchor.href);
+    if (url.origin !== 'https://accounts.google.com' || url.pathname !== '/ServiceLogin') return false;
+    const target = url.searchParams.get('continue');
+    return target && URL.canParse(target) && new URL(target).origin === location.origin;
+  });
+  return link?.href ?? '';
+})()`
+
+// Login 打开 Gemini 官网的 Google 登录，回到 Gemini 并取得认证会话后导入账号。
 func (view *LiveView) Login(ctx context.Context, proxy string, save func(context.Context, []auth.StateCookie) error) (err error) {
 	view.setStatus(liveViewStarting)
 	executable, err := FindExecutable(ctx, proxy)
@@ -49,6 +64,20 @@ func (view *LiveView) Login(ctx context.Context, proxy string, save func(context
 	if root == "" {
 		return errors.New("浏览器初始页面无效")
 	}
+	userAgent, err := client.evaluateString(ctx, root, "navigator.userAgent")
+	if err != nil {
+		return fmt.Errorf("读取登录浏览器标识: %w", err)
+	}
+	// Google 对 Camoufox 产品标识返回简版登录页，使用同版本 Gecko 的 Firefox 标识。
+	if prefix, _, ok := strings.Cut(userAgent, " Camoufox/"); ok {
+		major, _, _ := strings.Cut(camoufoxRelease, ".")
+		if _, err := client.command(ctx, "emulation.setUserAgentOverride", map[string]any{
+			"contexts":  []string{root},
+			"userAgent": prefix + " Firefox/" + major + ".0",
+		}); err != nil {
+			return fmt.Errorf("设置登录浏览器标识: %w", err)
+		}
+	}
 	stop, err := view.attach(ctx, client, root)
 	if err != nil {
 		return err
@@ -59,25 +88,48 @@ func (view *LiveView) Login(ctx context.Context, proxy string, save func(context
 	}); err != nil {
 		return fmt.Errorf("设置登录窗口尺寸: %w", err)
 	}
-	view.setStatus(liveViewWaiting)
 	if _, err := client.command(ctx, "browsingContext.navigate", map[string]any{
 		"context": root, "url": geminiOrigin + "/app", "wait": "none",
 	}); err != nil {
 		return fmt.Errorf("无法打开 Gemini，请检查登录代理: %w", err)
 	}
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+	poll := ticker.C
+	signInStarted := false
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-client.done:
 			return errors.New("登录浏览器已退出")
-		case <-view.confirm:
+		case <-view.retry:
+			view.setStatus(liveViewWaiting)
+			poll = ticker.C
+		case <-poll:
+			if !signInStarted {
+				entry, err := client.evaluateString(ctx, root, geminiSignInLink)
+				if err != nil || entry == "" {
+					continue
+				}
+				if entry != googleAccountsOrigin {
+					if _, err := client.command(ctx, "browsingContext.navigate", map[string]any{
+						"context": root, "url": entry, "wait": "none",
+					}); err != nil {
+						return fmt.Errorf("无法打开 Google 登录: %w", err)
+					}
+				}
+				signInStarted = true
+				view.setStatus(liveViewWaiting)
+				continue
+			}
+			cookies, err := sessionCookies(ctx, client, view.activeContext())
+			if err != nil || !hasGeminiSession(cookies) {
+				continue
+			}
 			view.setStatus(liveViewSaving)
 			attempt, cancel := context.WithTimeout(ctx, 75*time.Second)
-			cookies, err := sessionCookies(attempt, client, view.activeContext())
-			if err == nil {
-				err = save(attempt, cookies)
-			}
+			err = save(attempt, cookies)
 			cancel()
 			if err == nil {
 				return nil
@@ -85,15 +137,27 @@ func (view *LiveView) Login(ctx context.Context, proxy string, save func(context
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			poll = nil
 			view.setRetry(err.Error())
 		}
 	}
 }
 
+func hasGeminiSession(cookies []auth.StateCookie) bool {
+	for _, name := range []string{"SAPISID", "__Secure-1PSID"} {
+		if !slices.ContainsFunc(cookies, func(cookie auth.StateCookie) bool {
+			return cookie.Name == name && strings.EqualFold(strings.TrimPrefix(cookie.Domain, "."), "google.com")
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
 func sessionCookies(ctx context.Context, client *bidiClient, tab string) ([]auth.StateCookie, error) {
 	address, err := client.evaluateString(ctx, tab, "location.origin")
 	if err != nil || address != geminiOrigin {
-		return nil, errors.New("请先在浏览器中完成 Google 登录并返回 Gemini")
+		return nil, err
 	}
 	response, err := client.command(ctx, "storage.getCookies", map[string]any{})
 	if err != nil {
