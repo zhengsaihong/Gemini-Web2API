@@ -745,19 +745,20 @@ func (m *Manager) addFile(path string) (string, error) {
 		return "", err
 	}
 	account := file.Account()
+	defer m.operate(account.ID)()
 	m.mu.Lock()
-	_, exists := m.accounts[account.ID]
+	previous := m.accounts[account.ID]
 	m.mu.Unlock()
-	if exists {
-		defer m.operate(account.ID)()
-		m.mu.Lock()
-		previous := m.accounts[account.ID]
-		m.mu.Unlock()
+	return account.ID, m.activateImportedAccount(account, previous)
+}
+
+func (m *Manager) activateImportedAccount(account auth.LoadedAccount, previous *managed) error {
+	if previous != nil {
 		logging.Info(account.ID, "账号认证已更新")
-		return account.ID, m.await(func(firstDone func()) { m.launch(account, previous, firstDone) })
+		return m.await(func(firstDone func()) { m.launch(account, previous, firstDone) })
 	}
 	logging.Info(account.ID, "账号已导入")
-	return account.ID, m.restart(account)
+	return m.restart(account)
 }
 
 // SetPairingRenewal 更新账号的远程配对续签凭据摘要并写回

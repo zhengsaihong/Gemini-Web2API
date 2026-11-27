@@ -57,7 +57,7 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      '/api': { target: serviceTarget, changeOrigin: false },
+      '/api': { target: serviceTarget, changeOrigin: false, ws: true },
       '/v1': serviceTarget,
       '/v1beta': serviceTarget,
       '/readyz': serviceTarget,

@@ -9,12 +9,13 @@ import { Callout } from '@/components/ui/callout'
 import { CopyButton } from '@/components/ui/copy-button'
 import { Field } from '@/components/ui/field'
 import { Input, Textarea } from '@/components/ui/input'
-import { PageHeader, Section } from '@/components/ui/page'
-import { ErrorState, Loading } from '@/components/ui/states'
+import { Card, CardHeader, PageHeader, Section } from '@/components/ui/page'
 import { toast } from '@/components/ui/toast'
 import { DisabledHint, Tooltip } from '@/components/ui/tooltip'
 import { AccountTasks } from '@/features/accounts/AccountTasks'
+import { BrowserLogin } from '@/features/accounts/BrowserLogin'
 import { importMessages } from '@/features/accounts/messages'
+import { ProxySelect } from '@/features/accounts/ProxySelect'
 import { chromeProfilesKey, tasksKey } from '@/features/accounts/queries'
 import { SelectAllCheckbox } from '@/features/accounts/SelectAllCheckbox'
 import type { ChromeProfiles, CookieAccount, PairingToken } from '@/features/accounts/types'
@@ -46,15 +47,41 @@ function ChromeImport() {
       toast({ tone: 'error', title: error.message })
     },
   })
-  if (profiles.isPending) return <Loading label={m.chromeTitle} />
+  if (profiles.isPending) {
+    return (
+      <Card>
+        <CardHeader
+          title={m.chromeTitle}
+          actions={
+            <LoaderCircle
+              role="status"
+              aria-label={m.chromeTitle}
+              size={16}
+              className="animate-spin"
+            />
+          }
+        />
+      </Card>
+    )
+  }
   if (profiles.isError) {
     return (
-      <ErrorState
-        title={m.chromeTitle}
-        error={profiles.error}
-        retryLabel={app.retry}
-        onRetry={() => void profiles.refetch()}
-      />
+      <Card>
+        <CardHeader
+          title={m.chromeTitle}
+          description={<span role="status">{profiles.error.message}</span>}
+          actions={
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={profiles.isFetching}
+              onClick={() => void profiles.refetch()}
+            >
+              {app.retry}
+            </Button>
+          }
+        />
+      </Card>
     )
   }
   const items = profiles.data.profiles
@@ -219,7 +246,7 @@ function CookieImport() {
       <Field id="cookie-value" label={m.cookieValue}>
         <Textarea
           id="cookie-value"
-          rows={5}
+          rows={4}
           value={cookies}
           onChange={(event) => {
             setCookies(event.target.value)
@@ -266,14 +293,7 @@ function CookieImport() {
         </fieldset>
       )}
       <Field id="cookie-proxy" label={m.proxy} description={m.proxyHint}>
-        <Input
-          id="cookie-proxy"
-          value={proxy}
-          placeholder="http://127.0.0.1:7890"
-          onChange={(event) => {
-            setProxy(event.target.value)
-          }}
-        />
+        <ProxySelect id="cookie-proxy" label={m.proxy} value={proxy} onValueChange={setProxy} />
       </Field>
       <div>
         <DisabledHint reason={selected.length === 0 ? m.selectFirst : ''}>
@@ -384,17 +404,22 @@ function RemotePairing() {
   )
 }
 
-// ImportPage 是导入账号页：Chrome Profile、Cookie 与远程配对三种来源
+// ImportPage 是导入账号页：浏览器登录、Chrome Profile、Cookie 与远程配对
 export function ImportPage() {
   const m = useMessages(importMessages)
   return (
     <>
-      <PageHeader title={m.title} description={m.description} />
+      <PageHeader title={m.title} />
       <AccountTasks />
       <div className="flex w-full flex-col gap-3">
-        <ChromeImport />
-        <CookieImport />
-        <RemotePairing />
+        <BrowserLogin />
+        <div className="grid items-start gap-3 xl:grid-cols-[minmax(0,1.45fr)_minmax(320px,0.8fr)]">
+          <CookieImport />
+          <div className="flex min-w-0 flex-col gap-3">
+            <RemotePairing />
+            <ChromeImport />
+          </div>
+        </div>
       </div>
     </>
   )

@@ -42,15 +42,16 @@ type Deps struct {
 
 type handler struct {
 	Deps
-	sessions sessionStore
-	attempts loginAttempts
-	pairing  pairingTokens
-	tasks    accountTasks
+	sessions         sessionStore
+	attempts         loginAttempts
+	pairing          pairingTokens
+	tasks            accountTasks
+	browserLoginSlot chan struct{}
 }
 
 // Mount 在 /api 下注册管理端接口
 func Mount(router *gin.Engine, deps Deps) {
-	h := &handler{Deps: deps}
+	h := &handler{Deps: deps, browserLoginSlot: make(chan struct{}, 1)}
 	deps.Settings.changed = h.sessions.clear
 	router.POST("/api/pairing/accounts", h.pairingAccount)
 	api := router.Group("/api", h.guard)
@@ -66,6 +67,7 @@ func Mount(router *gin.Engine, deps Deps) {
 	api.POST("/accounts/:id/usage", h.refreshUsage)
 	api.GET("/accounts/import/chrome", h.chromeProfiles)
 	api.POST("/accounts/import/chrome", h.importChrome)
+	api.GET("/accounts/import/browser-login", h.browserLogin)
 	api.POST("/accounts/import/cookie/discover", h.discoverCookie)
 	api.POST("/accounts/import/cookie", h.importCookie)
 	api.GET("/accounts/tasks", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"tasks": h.tasks.list()}) })
